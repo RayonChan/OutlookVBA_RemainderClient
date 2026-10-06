@@ -6,6 +6,14 @@ Attribute VB_Name = "client"
 ' Accessible from CalendarForm1, UserForm7, and server modules.
 ' ============================================================================
 
+' Start to add global lock for reminder on 20261005
+Private m_IsFormOpen As Boolean      ' Gobal lock flag
+Public m_CurrentOwnerCaption As String ' indicate which current email use this form
+Public m_email As Outlook.MailItem   'indicator the email
+
+
+' end to global lock for reminder on 20261005
+
 Public gPublicHolidays As Collection
 
 ' Fetch HK public holidays from 1823.gov.hk iCal JSON API.
@@ -82,19 +90,69 @@ Public Function IsPublicHoliday(d As Date) As Boolean
     Debug.Print "IsPublicHoliday: No match for " & dateStr
 End Function
 
+' Release the window lock when the form close
+Public Sub ReleaseGlobalLock()
+    m_IsFormOpen = False
+    m_CurrentOwnerCaption = ""
+End Sub
+
 ' ============================================================================
 
 Sub Rdate_Reg()
     On Error GoTo ErrHandler
-
+    
+    'Start to add global lock on 20261005
+    Dim objInspector As Outlook.inspector
+    Dim objMail As Outlook.MailItem
+    Set objInspector = Application.ActiveInspector
+    
+    ' Check draft email window is open or not
+    If objInspector Is Nothing Then
+        MsgBox "Please open the draft email window first!", vbExclamation
+        Exit Sub
+    End If
+    
+    ' [Core check] Check the window form is already openned or not
+    If m_IsFormOpen Then
+        MsgBox "Cannot open the form!" & vbCrLf & vbCrLf & _
+               "The form would be used by another email:" & vbCrLf & _
+               "[" & m_CurrentOwnerCaption & "]" & vbCrLf & vbCrLf & _
+               "Please try to finish that email and then try again.", vbCritical, "System lock"
+        Exit Sub
+    End If
+    
+    ' --- After check, start the global lock and open the form window ---
+    m_IsFormOpen = True
+    m_CurrentOwnerCaption = objInspector.Caption
+    
+    
+    ' Build a new window form
+    'Set m_ActiveForm = New UserForm7
+    'm_ActiveForm.TargetMailCaption = objInspector.Caption
+    
+    ' Display the form and attach to the email window
+    'm_ActiveForm.ShowWithContext
+    'm_ActiveForm.Show vbModeless
+    'm_ActiveForm.AttachToMailWindow
+    
+    'End to to add global lock on 20261005
+      
+    ' start of Org code to call the userForm7
     ' Use the new ShowWithContext method to capture triggering window and show form
+    
+    Set m_email = objInspector.CurrentItem
+    Set UserForm7.m_TargetMail = objInspector.CurrentItem
     UserForm7.ShowWithContext
+        
+    
+    ' End of Org code to call the userForm7
 
     Exit Sub
 
 ErrHandler:
     Debug.Print "Rdate_Reg: Error occurred: " & Err.Description
     MsgBox "Error opening reminder form: " & Err.Description, vbCritical, "Reminder Form Error"
+    m_IsFormOpen = False
     Exit Sub
 End Sub
 
@@ -126,6 +184,7 @@ Public Sub CloseTIXI()
     activeWindowType = TypeName(Application.ActiveWindow)
     Debug.Print "Active window type: " & activeWindowType
 
+    
     ' Handle Inspector mode (email editing window)
     If activeWindowType = "Inspector" Then
         Debug.Print "Inspector mode detected"
@@ -300,7 +359,7 @@ Public Sub CloseTIXI()
             Exit Sub
         End If
     Else
-        Debug.Print "ERROR: Unknown active window type: " & activeWindowType
+        Debug.Print "ERROR: Reply eamil window not found!."
         Exit Sub
     End If
 
@@ -340,4 +399,5 @@ ErrHandler:
     ' MsgBox "Error closing TIXI: " & Err.Description, vbCritical, "TIXI Close Error"
     Exit Sub
 End Sub
+
 

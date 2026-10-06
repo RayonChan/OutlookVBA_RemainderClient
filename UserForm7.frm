@@ -13,6 +13,21 @@ Attribute VB_GlobalNameSpace = False
 Attribute VB_Creatable = False
 Attribute VB_PredeclaredId = True
 Attribute VB_Exposed = False
+'Start to add global lock on 20261005
+'Private Declare PtrSafe Function FindWindow Lib "user32" Alias "FindWindowA" (ByVal lpClassName As String, ByVal lpWindowName As String) As LongPtr
+'Private Declare PtrSafe Function SetWindowLongPtr Lib "user32" Alias "SetWindowLongPtrA" (ByVal hWnd As LongPtr, ByVal nIndex As Long, ByVal dwNewLong As LongPtr) As LongPtr
+'Private Const GWLP_HWNDPARENT As Long = -8
+
+' To chase which email window to open this form
+'Public TargetMailCaption As String
+
+Public m_foundReply As Boolean
+'Public ojbInspectors As Outlook.Inspectors
+'Public m_ojbInspector As Outlook.inspector
+Public m_TargetMail As Outlook.MailItem
+
+'End to add global lock on 20261005
+
 
 
 Public Form_Number_onfocus As String
@@ -36,14 +51,14 @@ Private Const PREFIX_SEPARATOR As String = ","
 Private Const INSERT_TIXI_AT_TOP As Boolean = True
 
 ' Windows API declarations for window management
-Private Declare PtrSafe Function SetForegroundWindow Lib "user32" (ByVal hwnd As LongPtr) As Long
-Private Declare PtrSafe Function BringWindowToTop Lib "user32" (ByVal hwnd As LongPtr) As Long
-Private Declare PtrSafe Function ShowWindow Lib "user32" (ByVal hwnd As LongPtr, ByVal nCmdShow As Long) As Long
+Private Declare PtrSafe Function SetForegroundWindow Lib "user32" (ByVal hWnd As LongPtr) As Long
+Private Declare PtrSafe Function BringWindowToTop Lib "user32" (ByVal hWnd As LongPtr) As Long
+Private Declare PtrSafe Function ShowWindow Lib "user32" (ByVal hWnd As LongPtr, ByVal nCmdShow As Long) As Long
 Private Declare PtrSafe Function FindWindow Lib "user32" Alias "FindWindowA" (ByVal lpClassName As String, ByVal lpWindowName As String) As LongPtr
-Private Declare PtrSafe Function GetWindowText Lib "user32" Alias "GetWindowTextA" (ByVal hwnd As LongPtr, ByVal lpString As String, ByVal cch As Long) As Long
-Private Declare PtrSafe Function GetClassName Lib "user32" Alias "GetClassNameA" (ByVal hwnd As LongPtr, ByVal lpClassName As String, ByVal nMaxCount As Long) As Long
+Private Declare PtrSafe Function GetWindowText Lib "user32" Alias "GetWindowTextA" (ByVal hWnd As LongPtr, ByVal lpString As String, ByVal cch As Long) As Long
+Private Declare PtrSafe Function GetClassName Lib "user32" Alias "GetClassNameA" (ByVal hWnd As LongPtr, ByVal lpClassName As String, ByVal nMaxCount As Long) As Long
 Private Declare PtrSafe Function EnumWindows Lib "user32" (ByVal lpEnumFunc As LongPtr, ByVal lParam As LongPtr) As Long
-Private Declare PtrSafe Function GetWindowThreadProcessId Lib "user32" (ByVal hwnd As LongPtr, lpdwProcessId As Long) As Long
+Private Declare PtrSafe Function GetWindowThreadProcessId Lib "user32" (ByVal hWnd As LongPtr, lpdwProcessId As Long) As Long
 Private Declare PtrSafe Function GetCurrentProcessId Lib "kernel32" () As Long
 
 ' Constants for ShowWindow
@@ -69,6 +84,10 @@ Private Const STAFF_HISTORY_MAX_COUNT As Integer = 20
 ' with this off.
 ' (DebugLog itself is defined further down ¡X VBA requires every module-level
 '  declaration to precede all procedures.)
+' Per-keystroke AutoComplete[...] tracing goes through DebugLog, which prints
+' nothing while this is False.  Flip to True when diagnosing autocomplete - the
+' trace shows which tier matched WHICH entry and what the control displayed,
+' which is how the .Text-assignment casing snap was caught on 2026-08-06.
 Private Const VERBOSE_LOGGING As Boolean = False
 
 ' ============================================================================
@@ -88,6 +107,19 @@ Private gStaffAutoCompleting As Boolean
 
 ' Cached primary account sender name (e.g., extracted from "ABC (DEF)" ¡÷ "DEF")
 Private gSenderName As String
+
+' API Lock, lock the form window to draft email window
+Public Sub AttachToMailWindow()
+
+    Dim formHWnd As LongPtr, mailHWnd As LongPtr
+    
+    formHWnd = FindWindow("ThunderDFrame", Me.Caption)
+    mailHWnd = FindWindow("rctrl_renwnd32", Me.TargetMailCaption)
+    
+    If formHWnd <> 0 And mailHWnd <> 0 Then
+        SetWindowLongPtr formHWnd, GWLP_HWNDPARENT, mailHWnd
+    End If
+End Sub
 
 ' Verbose trace ¡X silent unless VERBOSE_LOGGING is True.  Section markers,
 ' results and errors use Debug.Print directly so they always appear.
@@ -159,19 +191,50 @@ Public Function IsEmailEditingWindowAvailable() As Boolean
     Dim olInspector As Outlook.inspector
     Dim olExplorer As Outlook.Explorer
     Dim olSelection As Outlook.Selection
-    Dim activeWindowType As String
+    'Dim activeWindowType As String
 
     On Error Resume Next
     IsEmailEditingWindowAvailable = False ' Default return value
 
     ' Determine which window is active
-    activeWindowType = TypeName(Application.ActiveWindow)
-    Debug.Print "IsEmailEditingWindowAvailable: Active window type: " & activeWindowType
+    'activeWindowType = TypeName(Application.ActiveWindow)
+    'Debug.Print "IsEmailEditingWindowAvailable: Active window type: " & activeWindowType
 
+    'Find the target email window and set it active on 20261005
+    Dim foundReply As Boolean
+    Dim ojbInspectors As Outlook.Inspectors
+    
+    Set ojbInspectors = Application.Inspectors
+    foundReply = False
+    
+    ' Loop through each open window
+    For Each objInspector In ojbInspectors
+             
+        ' Check if it is a reply email window by matching caption
+        If objInspector.Caption = m_CurrentOwnerCaption Then
+                
+            ' Bring the target reply window to the front
+            Set olInspector = objInspector
+            Set Me.TargetMail = olInspector.CurrentItem
+            'objInspector.Activite
+                
+            'MsgBox "Found and activated reply window: " & oItem.Subject, vbInformation
+            foundReply = True
+            Exit For ' Stop looping once the reply window is found
+        End If
+    Next objInspector
+    
+    'If Not foundReply Then
+    '    MsgBox "No active reply email window was found.", vbExclamation
+    'End If
+    
+    'End of Find the target email window and set it active on 20261005
+    
     ' Handle Inspector mode (email editing window)
-    If activeWindowType = "Inspector" Then
+    'If activeWindowType = "Inspector" Then
+    If foundReply = True Then
         ' Get the active inspector
-        Set olInspector = Application.ActiveInspector
+        'Set olInspector = Application.ActiveInspector
 
         ' Check if there's an active inspector and it has a current item
         If olInspector Is Nothing Then
@@ -199,40 +262,40 @@ Public Function IsEmailEditingWindowAvailable() As Boolean
             Debug.Print "IsEmailEditingWindowAvailable: Inspector mode - Not a mail item"
         End If
     ' Handle Explorer mode (main Outlook window)
-    ElseIf activeWindowType = "Explorer" Then
-        Set olExplorer = Application.ActiveExplorer
-
-        If Not olExplorer Is Nothing Then
-            Set olSelection = olExplorer.Selection
-
-            If olSelection.count > 0 Then
-                Dim olItem As Object
-                Set olItem = olSelection.item(1)
-
-                If Not olItem Is Nothing And olItem.Class = olMail Then
-                    ' In Explorer mode, we can work with the selected email
-                    ' Store the triggering inspector if available
-                    On Error Resume Next
-                    Set TriggeringInspector = olItem.GetInspector
-                    On Error GoTo 0
-                    TriggeringWindowHandle = 0
-                    IsEmailEditingWindowAvailable = True
-                    Debug.Print "IsEmailEditingWindowAvailable: Explorer mode - Email item found"
-                Else
-                    Set TriggeringInspector = Nothing
-                    TriggeringWindowHandle = 0
-                    Debug.Print "IsEmailEditingWindowAvailable: Explorer mode - Not a mail item"
-                End If
-            Else
-                Set TriggeringInspector = Nothing
-                TriggeringWindowHandle = 0
-                Debug.Print "IsEmailEditingWindowAvailable: Explorer mode - No email selected"
-            End If
-        Else
-            Set TriggeringInspector = Nothing
-            TriggeringWindowHandle = 0
-            Debug.Print "IsEmailEditingWindowAvailable: Explorer mode - No Explorer found"
-        End If
+'    ElseIf activeWindowType = "Explorer" Then
+'        Set olExplorer = Application.ActiveExplorer
+'
+'        If Not olExplorer Is Nothing Then
+'            Set olSelection = olExplorer.Selection
+'
+'            If olSelection.count > 0 Then
+'                Dim olItem As Object
+'                Set olItem = olSelection.item(1)
+'
+'                If Not olItem Is Nothing And olItem.Class = olMail Then
+'                    ' In Explorer mode, we can work with the selected email
+'                    ' Store the triggering inspector if available
+'                    On Error Resume Next
+'                    Set TriggeringInspector = olItem.GetInspector
+'                    On Error GoTo 0
+'                    TriggeringWindowHandle = 0
+'                    IsEmailEditingWindowAvailable = True
+'                    Debug.Print "IsEmailEditingWindowAvailable: Explorer mode - Email item found"
+'                Else
+'                    Set TriggeringInspector = Nothing
+'                    TriggeringWindowHandle = 0
+'                    Debug.Print "IsEmailEditingWindowAvailable: Explorer mode - Not a mail item"
+'                End If
+'            Else
+'                Set TriggeringInspector = Nothing
+'                TriggeringWindowHandle = 0
+'                Debug.Print "IsEmailEditingWindowAvailable: Explorer mode - No email selected"
+'            End If
+'        Else
+'            Set TriggeringInspector = Nothing
+'            TriggeringWindowHandle = 0
+'            Debug.Print "IsEmailEditingWindowAvailable: Explorer mode - No Explorer found"
+'        End If
     Else
         Set TriggeringInspector = Nothing
         TriggeringWindowHandle = 0
@@ -245,7 +308,7 @@ End Function
 ' Function to get the window handle of an Inspector
 Private Function GetInspectorWindowHandle(inspector As Outlook.inspector) As LongPtr
     Dim windowTitle As String
-    Dim hwnd As LongPtr
+    Dim hWnd As LongPtr
 
     On Error Resume Next
 
@@ -254,9 +317,9 @@ Private Function GetInspectorWindowHandle(inspector As Outlook.inspector) As Lon
         windowTitle = inspector.Caption
         If windowTitle <> "" Then
             ' Find the window by title
-            hwnd = FindWindowByTitle(windowTitle)
-            If hwnd <> 0 Then
-                GetInspectorWindowHandle = hwnd
+            hWnd = FindWindowByTitle(windowTitle)
+            If hWnd <> 0 Then
+                GetInspectorWindowHandle = hWnd
                 Exit Function
             End If
         End If
@@ -269,7 +332,7 @@ End Function
 
 ' Function to find a window by its title
 Private Function FindWindowByTitle(windowTitle As String) As LongPtr
-    Dim hwnd As LongPtr
+    Dim hWnd As LongPtr
     Dim currentProcessId As Long
     Dim windowProcessId As Long
 
@@ -278,11 +341,11 @@ Private Function FindWindowByTitle(windowTitle As String) As LongPtr
     currentProcessId = GetCurrentProcessId()
 
     ' Try to find the window with the exact title in the current process
-    hwnd = FindWindow(vbNullString, windowTitle)
-    If hwnd <> 0 Then
-        GetWindowThreadProcessId hwnd, windowProcessId
+    hWnd = FindWindow(vbNullString, windowTitle)
+    If hWnd <> 0 Then
+        GetWindowThreadProcessId hWnd, windowProcessId
         If windowProcessId = currentProcessId Then
-            FindWindowByTitle = hwnd
+            FindWindowByTitle = hWnd
             Exit Function
         End If
     End If
@@ -341,9 +404,40 @@ Public Sub ShowWithContext()
 
     ' Capture the current context (don't show error message here - let CommandButton1_Click handle it)
     Dim olInspector As Outlook.inspector
-    Set olInspector = Application.ActiveInspector
-
-    If Not olInspector Is Nothing Then
+    'Set olInspector = Application.ActiveInspector
+    
+    'Find the target email window and set it active on 20261005
+    'init some indicaters
+    Me.m_foundReply = False
+    Dim ojbInspectors As Outlook.Inspectors
+    
+    Set ojbInspectors = Application.Inspectors
+    foundReply = False
+    
+    ' Loop through each open window
+    For Each objInspector In ojbInspectors
+             
+        ' Check if it is a reply email window by matching caption
+        If objInspector.Caption = m_CurrentOwnerCaption Then
+                
+            ' Bring the target reply window to the front
+            Set olInspector = objInspector
+            'objInspector.Activite
+                
+            'MsgBox "Found and activated reply window: " & oItem.Subject, vbInformation
+            foundReply = True
+            Exit For ' Stop looping once the reply window is found
+        End If
+    Next objInspector
+    
+    'If Not foundReply Then
+    '    MsgBox "No active reply email window was found.", vbExclamation
+    'End If
+    
+    'End of Find the target email window and set it active on 20261005
+    
+    'If Not olInspector Is Nothing Then
+    If foundReply = True Then
         ' Check if it's a mail item
         If olInspector.CurrentItem.Class = olMail Then
             Set TriggeringInspector = olInspector
@@ -372,9 +466,28 @@ ErrHandler:
     MsgBox "Error opening reminder form: " & Err.Description, vbCritical, "Error"
 End Sub
 
-Private Sub UserForm_Initialize()
-    Debug.Print "=== UserForm7_Initialize TRIGGERED ==="
+Private Sub CommandButton1_BeforeDragOver(ByVal Cancel As MSForms.ReturnBoolean, ByVal Data As MSForms.DataObject, ByVal X As Single, ByVal Y As Single, ByVal DragState As MSForms.fmDragState, ByVal Effect As MSForms.ReturnEffect, ByVal Shift As Integer)
 
+End Sub
+
+Private Sub CommandButton1_BeforeDropOrPaste(ByVal Cancel As MSForms.ReturnBoolean, ByVal Action As MSForms.fmAction, ByVal Data As MSForms.DataObject, ByVal X As Single, ByVal Y As Single, ByVal Effect As MSForms.ReturnEffect, ByVal Shift As Integer)
+
+End Sub
+
+Private Sub Label1_Click()
+
+End Sub
+
+Private Sub UserForm_Initialize()
+    
+    Debug.Print "=== UserForm7_Initialize TRIGGERED ==="
+    ' Build stamp: proves WHICH code is actually running.  A test log without this
+    ' line means the machine is on an older build and the test proves nothing.
+    Debug.Print "Userform7 build: 2026-08-06 two-tier staff autocomplete"
+
+    'found email default value = false
+    foundReply = False
+    
     FormOpenYear = Year(Date)
     Debug.Print "FormOpenYear: " & FormOpenYear
 
@@ -394,7 +507,14 @@ Private Sub UserForm_Initialize()
     ' Don't clear other Rdate fields - preserve any existing dates
 
     ' Update form header and column label text
-    Me.Caption = "Reminder"
+    'Org update form header text before 20261005
+    'Me.Caption = "Reminder"
+    'End of Org update form header text before 20261005
+    
+    'Update form header text
+    Me.Caption = "Reminder (" & m_CurrentOwnerCaption & ")"
+    
+    
     Dim uiCtrl As Control
     For Each uiCtrl In Me.Controls
         If TypeName(uiCtrl) = "Label" Then
@@ -440,12 +560,20 @@ Private Sub UserForm_Initialize()
     Debug.Print "=== UserForm7_Initialize END ==="
 End Sub
 
+Private Sub UserForm_MouseUp(ByVal Button As Integer, ByVal Shift As Integer, ByVal X As Single, ByVal Y As Single)
+
+End Sub
+
 Private Sub UserForm_QueryClose(Cancel As Integer, CloseMode As Integer)
     Debug.Print "=== UserForm7_QueryClose TRIGGERED ==="
     ' Clean up window references when form is closed
     Set TriggeringInspector = Nothing
     TriggeringWindowHandle = 0
     Debug.Print "UserForm7_QueryClose: Cleaned up window references"
+    
+    'Start to add global lock on 20261005
+    client.ReleaseGlobalLock
+    'end to add global lock on 20261005
 End Sub
 
 ' Read existing TIXI lines from the current email draft and pre-populate form rows.
@@ -611,9 +739,9 @@ End Sub
 Private Sub ReadTIXIEntriesFromEmail()
     Dim bodyText         As String
     Dim olInspector      As Outlook.inspector
-    Dim olExplorer       As Outlook.Explorer
+    'Dim olExplorer       As Outlook.Explorer
     Dim olItem           As Object
-    Dim activeWindowType As String
+    'Dim activeWindowType As String
     Dim lines()          As String
     Dim i                As Integer
     Dim rowNum           As Integer
@@ -630,32 +758,62 @@ Private Sub ReadTIXIEntriesFromEmail()
 
     On Error Resume Next
     bodyText = ""
-    activeWindowType = TypeName(Application.ActiveWindow)
+    'activeWindowType = TypeName(Application.ActiveWindow)
 
-    If activeWindowType = "Inspector" Then
+    'Find the target email window and set it active on 20261005
+    Dim foundReply As Boolean
+    Dim ojbInspectors As Outlook.Inspectors
+
+    Set ojbInspectors = Application.Inspectors
+    foundReply = False
+
+    ' Loop through each open window
+    For Each objInspector In ojbInspectors
+
+        ' Check if it is a reply email window by matching caption
+        If objInspector.Caption = m_CurrentOwnerCaption Then
+
+            ' Bring the target reply window to the front
+            Set olInspector = objInspector
+            'objInspector.Activite
+
+            'MsgBox "Found and activated reply window: " & oItem.Subject, vbInformation
+            foundReply = True
+            Exit For ' Stop looping once the reply window is found
+        End If
+    Next objInspector
+    
+    'If Not foundReply Then
+    '    MsgBox "No active reply email window was found.", vbExclamation
+    'End If
+    
+    'End of Find the target email window and set it active on 20261005
+    
+    'If activeWindowType = "Inspector" Then
+    If Me.m_foundReply = True Then
         Set olInspector = Application.ActiveInspector
-        If Not olInspector Is Nothing Then
+        If Not Me.m_objtor Is Nothing Then
             If Not olInspector.CurrentItem Is Nothing Then
                 If olInspector.CurrentItem.Class = olMail Then
                     bodyText = olInspector.CurrentItem.body
                 End If
             End If
         End If
-    ElseIf activeWindowType = "Explorer" Then
-        Set olExplorer = Application.ActiveExplorer
-        If Not olExplorer Is Nothing Then
-            Set olItem = olExplorer.ActiveInlineResponse
-            If olItem Is Nothing Then
-                If olExplorer.Selection.count > 0 Then
-                    Set olItem = olExplorer.Selection.item(1)
-                End If
-            End If
-            If Not olItem Is Nothing Then
-                If olItem.Class = olMail Then
-                    bodyText = olItem.body
-                End If
-            End If
-        End If
+'    ElseIf activeWindowType = "Explorer" Then
+'        Set olExplorer = Application.ActiveExplorer
+'        If Not olExplorer Is Nothing Then
+'            Set olItem = olExplorer.ActiveInlineResponse
+'            If olItem Is Nothing Then
+'                If olExplorer.Selection.count > 0 Then
+'                    Set olItem = olExplorer.Selection.item(1)
+'                End If
+'            End If
+'            If Not olItem Is Nothing Then
+'                If olItem.Class = olMail Then
+'                    bodyText = olItem.body
+'                End If
+'            End If
+'        End If
     End If
     On Error GoTo 0
 
@@ -845,7 +1003,7 @@ Private Sub ClearTIXILinesFromEmail()
     Dim olInline         As Object
     Dim inlineInsp       As Outlook.inspector
     Dim selInsp          As Outlook.inspector
-    Dim activeWindowType As String
+    'Dim activeWindowType As String
     Dim paraText         As String
     Dim paraClean        As String
     Dim i                As Integer
@@ -854,64 +1012,94 @@ Private Sub ClearTIXILinesFromEmail()
     Dim tixiCount        As Integer
 
     On Error Resume Next
-    activeWindowType = TypeName(Application.ActiveWindow)
-
-    If activeWindowType = "Inspector" Then
-        Set olInspector = Application.ActiveInspector
+    'activeWindowType = TypeName(Application.ActiveWindow)
+    
+    'Find the target email window and set it active on 20261005
+    Dim foundReply As Boolean
+    Dim ojbInspectors As Outlook.Inspectors
+    
+    Set ojbInspectors = Application.Inspectors
+    foundReply = False
+    
+    ' Loop through each open window
+    For Each objInspector In ojbInspectors
+             
+        ' Check if it is a reply email window by matching caption
+        If objInspector.Caption = m_CurrentOwnerCaption Then
+                
+            ' Bring the target reply window to the front
+            Set olInspector = objInspector
+            'objInspector.Activite
+                
+            'MsgBox "Found and activated reply window: " & oItem.Subject, vbInformation
+            foundReply = True
+            Exit For ' Stop looping once the reply window is found
+        End If
+    Next objInspector
+    
+    'If Not foundReply Then
+    '    MsgBox "No active reply email window was found.", vbExclamation
+    'End If
+    
+    'End of Find the target email window and set it active on 20261005
+    
+    'If activeWindowType = "Inspector" Then
+    If foundReply = True Then
+        'Set olInspector = Application.ActiveInspector
         If Not olInspector Is Nothing Then
             If olInspector.IsWordMail And olInspector.EditorType = olEditorWord Then
                 Set wordDoc = olInspector.WordEditor
             End If
         End If
-    ElseIf activeWindowType = "Explorer" Then
-        Set olExplorer = Application.ActiveExplorer
-        If Not olExplorer Is Nothing Then
-            Set olInline = olExplorer.ActiveInlineResponse
-            If Not olInline Is Nothing Then
-                ' INLINE (reading-pane) REPLY ¡X must target the VISIBLE editor.
-                '
-                ' olInline.GetInspector returns a separate, hidden inspector whose
-                ' .WordEditor is a DIFFERENT Document instance from the one the
-                ' user is typing in.  Clearing there deleted nothing visible while
-                ' AddAllEntriesToCurrentEmail ¡X which writes through
-                ' WordEditor.Application.Selection, i.e. the real inline editor ¡X
-                ' then inserted on top of the old TIXI lines.  Symptom: old lines
-                ' never removed inline, but fine in a separate window.
-                '
-                ' Explorer.ActiveInlineResponseWordEditor is the documented handle
-                ' for the visible inline editor; the Selection.Document fallback
-                ' resolves to exactly what AddAllEntriesToCurrentEmail uses.
-                Set wordDoc = olExplorer.ActiveInlineResponseWordEditor
-                If Err.Number <> 0 Or wordDoc Is Nothing Then
-                    Err.Clear
-                    Set inlineInsp = olInline.GetInspector
-                    If Not inlineInsp Is Nothing Then
-                        If inlineInsp.IsWordMail And inlineInsp.EditorType = olEditorWord Then
-                            Set wordDoc = inlineInsp.WordEditor.Application.Selection.Document
-                            If Err.Number <> 0 Or wordDoc Is Nothing Then
-                                Err.Clear
-                                Set wordDoc = inlineInsp.WordEditor
-                            End If
-                        End If
-                    End If
-                    Debug.Print "ClearTIXILinesFromEmail: inline editor via fallback path"
-                Else
-                    Debug.Print "ClearTIXILinesFromEmail: inline editor via ActiveInlineResponseWordEditor"
-                End If
-            Else
-                If olExplorer.Selection.count > 0 Then
-                    Set olItem = olExplorer.Selection.item(1)
-                    If Not olItem Is Nothing Then
-                        Set selInsp = olItem.GetInspector
-                        If Not selInsp Is Nothing Then
-                            If selInsp.IsWordMail And selInsp.EditorType = olEditorWord Then
-                                Set wordDoc = selInsp.WordEditor
-                            End If
-                        End If
-                    End If
-                End If
-            End If
-        End If
+'    ElseIf activeWindowType = "Explorer" Then
+'        Set olExplorer = Application.ActiveExplorer
+'        If Not olExplorer Is Nothing Then
+'            Set olInline = olExplorer.ActiveInlineResponse
+'            If Not olInline Is Nothing Then
+'                ' INLINE (reading-pane) REPLY ¡X must target the VISIBLE editor.
+'                '
+'                ' olInline.GetInspector returns a separate, hidden inspector whose
+'                ' .WordEditor is a DIFFERENT Document instance from the one the
+'                ' user is typing in.  Clearing there deleted nothing visible while
+'                ' AddAllEntriesToCurrentEmail ¡X which writes through
+'                ' WordEditor.Application.Selection, i.e. the real inline editor ¡X
+'                ' then inserted on top of the old TIXI lines.  Symptom: old lines
+'                ' never removed inline, but fine in a separate window.
+'                '
+'                ' Explorer.ActiveInlineResponseWordEditor is the documented handle
+'                ' for the visible inline editor; the Selection.Document fallback
+'                ' resolves to exactly what AddAllEntriesToCurrentEmail uses.
+'                Set wordDoc = olExplorer.ActiveInlineResponseWordEditor
+'                If Err.Number <> 0 Or wordDoc Is Nothing Then
+'                    Err.Clear
+'                    Set inlineInsp = olInline.GetInspector
+'                    If Not inlineInsp Is Nothing Then
+'                        If inlineInsp.IsWordMail And inlineInsp.EditorType = olEditorWord Then
+'                            Set wordDoc = inlineInsp.WordEditor.Application.Selection.Document
+'                            If Err.Number <> 0 Or wordDoc Is Nothing Then
+'                                Err.Clear
+'                                Set wordDoc = inlineInsp.WordEditor
+'                            End If
+'                        End If
+'                    End If
+'                    Debug.Print "ClearTIXILinesFromEmail: inline editor via fallback path"
+'                Else
+'                    Debug.Print "ClearTIXILinesFromEmail: inline editor via ActiveInlineResponseWordEditor"
+'                End If
+'            Else
+'                If olExplorer.Selection.count > 0 Then
+'                    Set olItem = olExplorer.Selection.item(1)
+'                    If Not olItem Is Nothing Then
+'                        Set selInsp = olItem.GetInspector
+'                        If Not selInsp Is Nothing Then
+'                            If selInsp.IsWordMail And selInsp.EditorType = olEditorWord Then
+'                                Set wordDoc = selInsp.WordEditor
+'                            End If
+'                        End If
+'                    End If
+'                End If
+'            End If
+'        End If
     End If
     On Error GoTo 0
 
@@ -1347,25 +1535,107 @@ Private Sub SaveStaffToHistory(staffName As String)
     DebugLog "SaveStaffToHistory: '" & staffName & "' -> position 1 (" & (UBound(finalArray) + 1) & " names stored)"
 End Sub
 
+' Remove ONE exact-case entry from the saved staff history (Shift+Delete in a
+' Staff dropdown).  Exact-case because casing variants ('test' / 'Test') are
+' deliberately kept as separate entries - removing one must not touch the other.
+' Effect is per-PC: the history lives in HKCU, same as the rest of the feature.
+Private Sub RemoveStaffFromHistory(ByVal staffName As String)
+    Dim historyArray As Variant
+    Dim keep() As String
+    Dim i As Integer
+    Dim count As Integer
+
+    On Error Resume Next
+
+    historyArray = LoadStaffHistory()
+    count = 0
+
+    If UBound(historyArray) >= 0 Then
+        For i = 0 To UBound(historyArray)
+            If StrComp(CStr(historyArray(i)), staffName, vbBinaryCompare) <> 0 Then
+                ReDim Preserve keep(count)
+                keep(count) = CStr(historyArray(i))
+                count = count + 1
+            End If
+        Next i
+    End If
+
+    If count > 0 Then
+        SaveSetting STAFF_HISTORY_SECTION, "StaffHistory", STAFF_HISTORY_LIST_KEY, Join(keep, vbTab)
+    Else
+        SaveSetting STAFF_HISTORY_SECTION, "StaffHistory", STAFF_HISTORY_LIST_KEY, ""
+    End If
+
+    ' Always-on log line (not DebugLog): removals are rare and worth a record.
+    Debug.Print "StaffHistory: removed '" & staffName & "' (" & count & " name(s) remain)"
+    On Error GoTo 0
+End Sub
+
+' Reload the dropdown lists of all 10 Staff boxes from the registry after a
+' removal.  Each box KEEPS whatever text is currently in it - only the lists
+' change - except the box the removal came from, which is cleared because the
+' control had already replaced its text with the (now removed) list row.
+'
+' The text is restored via SelText, never by assigning .Text: a .Text assignment
+' runs the control's case-insensitive list lookup and snaps to the first
+' matching row's casing (the bug fixed on 2026-08-06).
+Private Sub RefreshStaffHistoryLists(ByVal clearBoxName As String)
+    Dim historyArray As Variant
+    Dim i As Integer
+    Dim j As Integer
+    Dim cb As Control
+    Dim keepText As String
+
+    On Error Resume Next
+
+    historyArray = LoadStaffHistory()
+    gStaffAutoCompleting = True
+
+    For i = 1 To 10
+        Set cb = Me.Controls("Staff_" & i)
+        If Not cb Is Nothing Then
+            If cb.Name = clearBoxName Then
+                keepText = ""
+            Else
+                keepText = cb.Text
+            End If
+
+            cb.Clear
+            If UBound(historyArray) >= 0 Then
+                For j = 0 To UBound(historyArray)
+                    cb.AddItem historyArray(j)
+                Next j
+            End If
+
+            cb.SelStart = 0
+            cb.SelLength = Len(cb.Text)
+            cb.SelText = keepText
+        End If
+    Next i
+
+    gStaffAutoCompleting = False
+    On Error GoTo 0
+End Sub
+
 ' Extract the sender's short name from the primary Outlook account.
 ' Account.DisplayName for these IMAP/non-Exchange stores IS the email address,
 ' so we probe multiple sources in order until we find one in "ABC (DEF)" format.
 ' Debug output logs every candidate so the right source can be confirmed.
 Private Function GetPrimaryAccountSenderName() As String
     On Error Resume Next
-    Dim olNS As Outlook.NameSpace
-    Set olNS = Application.GetNamespace("MAPI")
+    Dim olNs As Outlook.NameSpace
+    Set olNs = Application.GetNamespace("MAPI")
 
     ' Log all candidates for diagnosis
     Dim i As Integer
-    For i = 1 To olNS.Accounts.count
+    For i = 1 To olNs.Accounts.count
         Debug.Print "Account " & i & ":"
-        Debug.Print "  .DisplayName = '" & olNS.Accounts(i).displayName & "'"
-        Debug.Print "  .UserName    = '" & olNS.Accounts(i).username & "'"
-        Debug.Print "  .SmtpAddress = '" & olNS.Accounts(i).SmtpAddress & "'"
+        Debug.Print "  .DisplayName = '" & olNs.Accounts(i).displayName & "'"
+        Debug.Print "  .UserName    = '" & olNs.Accounts(i).username & "'"
+        Debug.Print "  .SmtpAddress = '" & olNs.Accounts(i).SmtpAddress & "'"
     Next i
     Dim cuName As String
-    cuName = olNS.CurrentUser.Name
+    cuName = olNs.CurrentUser.Name
     Debug.Print "Session.CurrentUser.Name = '" & cuName & "'"
     On Error GoTo 0
 
@@ -1383,10 +1653,10 @@ Private Function GetPrimaryAccountSenderName() As String
     End If
 
     ' 2. Account.UserName ¡X sometimes holds the friendly name for IMAP accounts
-    If displayName = "" And olNS.Accounts.count >= 1 Then
+    If displayName = "" And olNs.Accounts.count >= 1 Then
         On Error Resume Next
         Dim un As String
-        un = olNS.Accounts(1).username
+        un = olNs.Accounts(1).username
         On Error GoTo 0
         Debug.Print "GetPrimaryAccountSenderName: Account(1).UserName = '" & un & "'"
         If un <> "" And InStr(un, "@") = 0 Then
@@ -1396,9 +1666,9 @@ Private Function GetPrimaryAccountSenderName() As String
     End If
 
     ' 3. Account.DisplayName ¡X last resort (usually the email address here)
-    If displayName = "" And olNS.Accounts.count >= 1 Then
+    If displayName = "" And olNs.Accounts.count >= 1 Then
         On Error Resume Next
-        displayName = olNS.Accounts(1).displayName
+        displayName = olNs.Accounts(1).displayName
         On Error GoTo 0
         Debug.Print "GetPrimaryAccountSenderName: falling back to Account.DisplayName"
     End If
@@ -1430,34 +1700,98 @@ Private Sub HandleStaffAutoComplete(cb As MSForms.comboBox)
         typed = cb.Text
     End If
     If Len(typed) = 0 Then Exit Sub
+    DebugLog "AutoComplete[" & cb.Name & "]: typed='" & typed & "'"
+
+    ' TWO-TIER MATCHING.  History can hold casing variants of the same letters
+    ' ("abc" and "Abc") as genuinely separate entries, so the user's casing must
+    ' decide between them.
+    '
+    ' Pass 1 - exact-case prefix match: typing "A" picks "Abc" even when "abc"
+    '          sits earlier in the list.
+    ' Pass 2 - only when pass 1 found nothing, case-insensitive fallback: typing
+    '          "A" when history holds only "abc" still gets a suggestion.  The
+    '          suffix-append below keeps the typed characters exactly as typed,
+    '          so the field shows "A" + "bc" - never a rewrite to "abc".
     Dim i As Integer
+    Dim item As String
+    Dim matched As String
+    matched = ""
+
     For i = 0 To cb.ListCount - 1
-        Dim item As String
         item = cb.List(i)
         If Len(item) >= Len(typed) And InStr(1, item, typed, vbBinaryCompare) = 1 Then
-            gStaffAutoCompleting = True
-            ' Preserve the user's exact typed text; only append the untyped suffix
-            ' from the matched item so casing of typed characters is never overridden.
-            cb.Text = typed & Mid(item, Len(typed) + 1)
-            cb.SelStart = Len(typed)
-            cb.SelLength = Len(item) - Len(typed)
-            gStaffAutoCompleting = False
-            Exit Sub
+            matched = item
+            DebugLog "AutoComplete[" & cb.Name & "]: TIER 1 exact-case match '" & matched & "' at index " & i
+            Exit For
         End If
     Next i
+
+    If matched = "" Then
+        For i = 0 To cb.ListCount - 1
+            item = cb.List(i)
+            If Len(item) >= Len(typed) And InStr(1, item, typed, vbTextCompare) = 1 Then
+                matched = item
+                DebugLog "AutoComplete[" & cb.Name & "]: TIER 2 case-insensitive match '" & matched & "' at index " & i
+                Exit For
+            End If
+        Next i
+    End If
+
+    If matched <> "" Then
+        gStaffAutoCompleting = True
+        ' Append the suffix via SelText, NOT by assigning .Text.  Assigning .Text
+        ' to a ComboBox triggers the control's own case-INsensitive list lookup,
+        ' which snaps the text to the FIRST matching list row's casing - proven
+        ' 2026-08-06: tier 1 correctly chose 'test' (index 6), the assignment
+        ' displayed 'Test' (index 0).  MatchEntry = fmMatchEntryNone does not
+        ' prevent this; it only disables matching while typing.  SelText edits
+        ' the text portion directly and performs no list lookup.
+        ' Select everything after the typed portion (any leftover old suffix)
+        ' and replace it in one SelText edit, then re-select the new suffix.
+        cb.SelStart = Len(typed)
+        cb.SelLength = Len(cb.Text) - Len(typed)
+        cb.SelText = Mid(matched, Len(typed) + 1)
+        cb.SelStart = Len(typed)
+        cb.SelLength = Len(matched) - Len(typed)
+        gStaffAutoCompleting = False
+        DebugLog "AutoComplete[" & cb.Name & "]: display='" & cb.Text & "' (typed portion untouched)"
+        If cb.Text <> typed & Mid(matched, Len(typed) + 1) Then
+            DebugLog "AutoComplete[" & cb.Name & "]: *** control still rewrote the text - expected '" & _
+                     typed & Mid(matched, Len(typed) + 1) & "'"
+        End If
+    Else
+        DebugLog "AutoComplete[" & cb.Name & "]: no match - free text"
+    End If
 End Sub
 
 ' Handle backspace in Staff ComboBoxes (called from each Staff_N_KeyDown before HandleRowTabKey).
 ' When the user presses Backspace while an autocomplete suggestion is selected, dismiss the
 ' suggestion and keep only what the user has actually typed; do NOT wipe the entire field.
+' Shift+Delete removes the highlighted dropdown entry from the saved history.
 Private Sub HandleStaffKeyDown(cb As MSForms.comboBox, ByRef KeyCode As MSForms.ReturnInteger, ByVal Shift As Integer)
+    ' ---- Shift+Delete: remove the highlighted entry from history ----
+    ' ListIndex >= 0 only after the user has highlighted or picked a list row
+    ' (our SelText-based autocomplete never sets it), so this cannot fire from
+    ' plain typing.  Removal is exact-case: deleting 'test' leaves 'Test'.
+    ' No confirmation - a wrong delete self-heals, because sending a TIXI with
+    ' that name re-saves it to the top of the list.
+    If KeyCode = vbKeyDelete And (Shift And 1) = 1 Then
+        If cb.ListIndex >= 0 Then
+            Dim victim As String
+            victim = cb.List(cb.ListIndex)
+            Call RemoveStaffFromHistory(victim)
+            Call RefreshStaffHistoryLists(cb.Name)
+        End If
+        KeyCode = 0
+        Exit Sub
+    End If
+
     If KeyCode = 8 And cb.SelLength > 0 Then
-        Dim kept As String
-        kept = Left(cb.Text, cb.SelStart)
+        ' Delete the selected suggestion via SelText, not by assigning .Text -
+        ' a .Text assignment does a case-insensitive list lookup and snaps to the
+        ' first matching row's casing (same trap as in HandleStaffAutoComplete).
         gStaffAutoCompleting = True
-        cb.Text = kept
-        cb.SelStart = Len(kept)
-        cb.SelLength = 0
+        cb.SelText = ""
         gStaffAutoCompleting = False
         KeyCode = 0
     End If
@@ -1476,6 +1810,13 @@ Private Sub InitializeStaffComboBoxes()
     ' Load history from registry
     historyArray = LoadStaffHistory()
 
+    ' Log the exact list and its order (most-recently-used first).  Autocomplete
+    ' takes the FIRST match within each tier, so order decides between entries
+    ' that are equal under the comparison - this line is what proves which one
+    ' should have won during a test.
+    On Error Resume Next
+    Debug.Print "StaffHistory order: [" & Join(historyArray, "] [") & "]"
+
     For i = 1 To 10
         comboBoxName = "Staff_" & i
         Set comboBox = Me.Controls(comboBoxName)
@@ -1488,6 +1829,9 @@ Private Sub InitializeStaffComboBoxes()
             ' disable the built-in matcher so it does not lock casing or wipe on backspace.
             comboBox.Style = fmStyleDropDownCombo
             comboBox.MatchEntry = fmMatchEntryNone
+
+            ' Discoverability for the removal shortcut - hover tooltip, no layout change.
+            comboBox.ControlTipText = "Shift+Delete removes the highlighted suggestion"
 
             ' Add history items to the combobox
             Dim historyCount As Integer
@@ -2242,6 +2586,41 @@ End Function
 
 Private Sub CommandButton1_Click()
     Debug.Print "=== CommandButton1_Click STARTED ==="
+    
+    'Find the target email window and set it active on 20261005
+    'Dim foundReply As Boolean ' set it in private on 20261006
+    Dim ojbInspectors As Outlook.Inspectors
+    Dim olInspector As Outlook.inspector
+    Set ojbInspectors = Application.Inspectors
+    Me.m_foundReply = False
+
+    ' Loop through each open window
+    For Each objInspector In ojbInspectors
+
+        ' Check if it is a reply email window by matching caption
+        If objInspector.Caption = m_CurrentOwnerCaption Then
+
+            ' Bring the target reply window to the front
+            Set olInspector = objInspector
+
+            'AppActivate objInspector.Caption
+            Me.m_TargetMail = objInspector.CurrentItem
+
+            'MsgBox "Found and activated reply window: " & oItem.Subject, vbInformation
+            Me.m_foundReply = True
+            Exit For ' Stop looping once the reply window is found
+        End If
+    Next objInspector
+    
+    If Not Me.m_foundReply Then
+        MsgBox "Email window (" & client.m_CurrentOwnerCaption & ") was closed. Please mark Rdate again.", vbExclamation
+        client.ReleaseGlobalLock
+        Unload Me
+        Exit Sub
+    End If
+    
+    'End of Find the target email window and set it active on 20261005
+    
     Call PerfBegin("OK click")
 
     If Not ValidateAllRdates() Then Exit Sub
@@ -2327,8 +2706,8 @@ Private Sub CommandButton1_Click()
         End If
     Next
 
-    ' Sort entries by date in ascending order before sending to email
     If entryCount > 0 Then
+    
         Debug.Print "=== Sorting " & entryCount & " entries by date ==="
         Call SortEntriesByDate(allEntries, entryCount)
 
@@ -2493,7 +2872,7 @@ Sub AddAllEntriesToCurrentEmail(allEntries() As String)
     Dim dateVal As String, staffVal As String, remarkVal As String
 
     On Error GoTo ErrHandler
-
+    
     ' Try to insert at cursor position using WordEditor (Inspector mode)
     Dim olInspector As Outlook.inspector
     Dim olExplorer As Outlook.Explorer
@@ -2504,20 +2883,70 @@ Sub AddAllEntriesToCurrentEmail(allEntries() As String)
     Dim paragraphTextWithoutMark As String
     Dim wordRange As Object
     Dim textInserted As Boolean
-    Dim activeWindowType As String
+    'Dim activeWindowType As String
 
     textInserted = False
+    'start of No need active window as Inspector after 20261005
+    '--------
+    'set active explorer to outlook first
+    Dim olExp As Outlook.Explorer
+    Set olExp = Application.ActiveExplorer
+    
+    For Each objexplorer In Application.Explorers
+        If objexplorer.CurrentFolder.Name = client.m_email.Parent Then
+            objexplorer.Activate
+            Exit For
+        End If
+    Next objexplorer
+      
     activeWindowType = TypeName(Application.ActiveWindow)
     Debug.Print "Active window type: " & activeWindowType
+    '--------
+    'End of No need active window as Inspector after 20261005
 
-    ' Handle Inspector mode (email editing window)
-    If activeWindowType = "Inspector" Then
+    
+    'Find the target email window and set it active on 20261005
+    'Dim foundReply As Boolean
+    Dim ojbInspectors As Outlook.Inspectors
+    
+    Set ojbInspectors = Application.Inspectors
+    Me.m_foundReply = False
+    
+    ' Loop through each open window
+    For Each objInspector In ojbInspectors
+             
+             
+        ' Check if it is a reply email window by matching caption
+        If objInspector.Caption = m_CurrentOwnerCaption Then
+                
+            ' Bring the target reply window to the front
+            Set olInspector = objInspector
+            'objInspector.Activite
+                
+            'MsgBox "Found and activated reply window: " & oItem.Subject, vbInformation
+            Me.m_foundReply = True
+            Exit For ' Stop looping once the reply window is found
+        End If
+    Next objInspector
+    
+    'End of Find the target email window and set it active on 20261005
+    
+     ' Handle Inspector mode (email editing window)
+    'If activeWindowType = "Inspector" Then
+    If foundReply = True Then
         Debug.Print "Inspector mode detected"
-        Set olInspector = Application.ActiveInspector
+        'Set olInspector = Application.ActiveInspector
 
         If Not olInspector Is Nothing Then
+            olInspector.Activate
             Set olItem = olInspector.CurrentItem
-
+            olItem.Display
+            Set olExplorer = Application.ActiveExplorer
+            'Set the explorer folder
+            Set olExplorer.CurrentFolder = olItem.Parent
+            olExplorer.ClearSelection
+            olExplorer.AddToSelection olItem
+                        
             If Not olItem Is Nothing And olItem.Class = olMail Then
                 Debug.Print "Inspector mode: Email item found"
 
@@ -2525,7 +2954,13 @@ Sub AddAllEntriesToCurrentEmail(allEntries() As String)
                     Debug.Print "Email uses Word editor, inserting text at cursor position"
 
                     ' Get the Word editor selection
+                    Dim jobDoc As Object
+                    Set jobDoc = olInspector.WordEditor
                     Set wordSelection = olInspector.WordEditor.Application.Selection
+                    Dim wdDoc As Object 'Word.Document
+                    Dim wdRange As Object 'Word.Range
+                    
+                    Set wdDoc = olInspector.WordEditor
 
                     ' Move to top of email body if flag is set
                     If INSERT_TIXI_AT_TOP Then
@@ -2535,6 +2970,12 @@ Sub AddAllEntriesToCurrentEmail(allEntries() As String)
                         ' Move cursor to the beginning of the document without extending selection
                         wordSelection.HomeKey 6, 0  ' wdStory, wdMove
                     End If
+                    
+                    'Add for email doc location as begining on 20261006
+                    If INSERT_TIXI_AT_TOP Then
+                        Set wdRange = wdDoc.Range(0, 0)
+                    End If
+                    'end of Add for email doc location as begining on 20261006
 
                     ' Get the paragraph containing the cursor
                     Set wordParagraph = wordSelection.Paragraphs(1)
@@ -2547,13 +2988,13 @@ Sub AddAllEntriesToCurrentEmail(allEntries() As String)
                     Else
                         paragraphTextWithoutMark = ""
                     End If
-
+                    
+                    
                     ' No line break is needed before when inserting at top
                     ' The TIXI lines will be inserted and then a line break will follow them
                     If INSERT_TIXI_AT_TOP Then
                         Debug.Print "Inserting TIXI lines at top of email body - no line break before"
                     ElseIf Len(Trim(paragraphTextWithoutMark)) > 0 Then
-                        Debug.Print "Paragraph has text, inserting new line first"
                         wordSelection.TypeText vbCrLf
                     Else
                         Debug.Print "Paragraph is empty, inserting text directly"
@@ -2591,10 +3032,21 @@ Sub AddAllEntriesToCurrentEmail(allEntries() As String)
                         End If
 
                         ' Insert text at cursor position
-                        wordSelection.TypeText tixiText & vbCrLf
+                        'Dim wdDoc As Object 'Word.Document
+                        'Dim wdRange As Object 'Word.Range
+                        Dim wdContent As Object 'Word.Content
+                        Set wdDoc = olInspector.WordEditor
+                    
+                        Set wdRange = wdDoc.Range(0, 0) 'Go to the top of the email body
+                        wdRange.InsertBefore tixiText & vbCrLf
+                        'wordSelection.typeText tixiText & vbCrLf
+                        
+                        'change from insert text at cursor position to specified reply email
+                        
 
                         ' Apply formatting to the entire line (make it bold and 16pt)
-                        Set wordRange = wordSelection.Range
+                        'Set wordRange = wordSelection.Range
+                        Set wordRange = wdRange
                         wordRange.MoveStart 1, -(Len(tixiText) + 1)  ' Move back to start of inserted text
                         wordRange.MoveEnd 1, -1  ' Exclude the line break
 
@@ -2612,7 +3064,8 @@ Sub AddAllEntriesToCurrentEmail(allEntries() As String)
 
                         If dateStartPos > 0 Then
                             ' Create a range for just the date portion (dateVal)
-                            Set wordRange = wordSelection.Range
+                            'Set wordRange = wordSelection.Range
+                            Set wdRange = wdDoc.Range(0, 0) 'Go to the top of the email body
                             wordRange.MoveStart 1, -(Len(tixiText) + 1)  ' Move back to start of inserted text
                             wordRange.MoveStart 1, dateStartPos - 1  ' Move to start of dateVal
                             wordRange.MoveEnd 1, -(Len(tixiText) - dateStartPos - Len(dateVal) + 1)  ' Move to end of dateVal
@@ -2644,7 +3097,8 @@ Sub AddAllEntriesToCurrentEmail(allEntries() As String)
                     ' If inserting at top, add a line break to separate from existing content
                     If INSERT_TIXI_AT_TOP Then
                         Debug.Print "Adding line break after TIXI entries to separate from existing content"
-                        wordSelection.TypeText vbCrLf
+                        'wordSelection.typeText vbCrLf
+                        wdRange.Text = wdRange.Text & vbCrLf
                     End If
 
                     Call PerfMark("  -> insert + format TIXI lines")
@@ -2660,318 +3114,319 @@ Sub AddAllEntriesToCurrentEmail(allEntries() As String)
             End If
         End If
     ' Handle Explorer mode (main Outlook window)
-    ElseIf activeWindowType = "Explorer" Then
-        Debug.Print "Explorer mode detected"
-        Set olExplorer = Application.ActiveExplorer
-
-        If Not olExplorer Is Nothing Then
-            Debug.Print "Active Explorer found (main Outlook window)"
-
-            ' Check for inline compose/reply first (ActiveInlineResponse)
-            ' When user is composing a reply inline in the Explorer, Selection.Item(1)
-            ' returns the ORIGINAL received email, not the reply draft.
-            ' ActiveInlineResponse returns the actual reply MailItem being composed.
-            Dim olInlineResponse As Object
-            On Error Resume Next
-            Set olInlineResponse = olExplorer.ActiveInlineResponse
-            On Error GoTo ErrHandler
-
-            If Not olInlineResponse Is Nothing Then
-                Debug.Print "Explorer mode: Inline response detected (composing reply inline)"
-                Set olItem = olInlineResponse
-
-                ' Get the inspector for the inline response to use WordEditor
-                On Error Resume Next
-                Set olInspector = olItem.GetInspector
-                On Error GoTo ErrHandler
-
-                If Not olInspector Is Nothing Then
-                    If olInspector.IsWordMail And olInspector.EditorType = olEditorWord Then
-                        Debug.Print "Inline response: Using WordEditor to insert text"
-                        Dim wordSelectionInline As Object
-                        Dim wordParagraphInline As Object
-                        Set wordSelectionInline = olInspector.WordEditor.Application.Selection
-
-                        ' Move to top of email body if flag is set
-                        If INSERT_TIXI_AT_TOP Then
-                            Debug.Print "INSERT_TIXI_AT_TOP is True - moving to top of email body"
-                            ' Collapse first so we don't replace existing selected content
-                            wordSelectionInline.Collapse 1    ' wdCollapseStart
-                            ' Move cursor to the beginning of the document without extending selection
-                            wordSelectionInline.HomeKey 6, 0  ' wdStory, wdMove
-                        End If
-
-                        ' Get the paragraph containing the cursor
-                        Set wordParagraphInline = wordSelectionInline.Paragraphs(1)
-                        Dim paragraphTextInline As String
-                        paragraphTextInline = wordParagraphInline.Range.Text
-                        Debug.Print "Current paragraph text: [" & paragraphTextInline & "]"
-
-                        Dim paragraphTextWithoutMarkInline As String
-                        If Len(paragraphTextInline) > 0 Then
-                            paragraphTextWithoutMarkInline = Left(paragraphTextInline, Len(paragraphTextInline) - 1)
-                        Else
-                            paragraphTextWithoutMarkInline = ""
-                        End If
-
-                        If INSERT_TIXI_AT_TOP Then
-                            Debug.Print "Inserting TIXI lines at top of email body - no line break before"
-                        ElseIf Len(Trim(paragraphTextWithoutMarkInline)) > 0 Then
-                            Debug.Print "Paragraph has text, inserting new line first"
-                            wordSelectionInline.TypeText vbCrLf
-                        Else
-                            Debug.Print "Paragraph is empty, inserting text directly"
-                        End If
-
-                        ' Insert each entry at cursor position
-                        On Error Resume Next
-                        For i = 0 To UBound(allEntries)
-                            entryParts = Split(allEntries(i), "|")
-                            dateVal = entryParts(0)
-                            staffVal = entryParts(1)
-                            remarkVal = entryParts(2)
-
-                            Dim tixiTextInline As String
-                            If Trim(staffVal) = "" And Trim(remarkVal) = "" Then
-                                tixiTextInline = "TIXI " & dateVal
-                            Else
-                                tixiTextInline = "TIXI " & dateVal & " | " & staffVal
-                                If Trim(remarkVal) <> "" Then
-                                    tixiTextInline = tixiTextInline & " | " & remarkVal
-                                End If
-                            End If
-
-                            wordSelectionInline.TypeText tixiTextInline & vbCrLf
-
-                            ' Apply formatting (bold, 16pt)
-                            Set wordRange = wordSelectionInline.Range
-                            wordRange.MoveStart 1, -(Len(tixiTextInline) + 1)
-                            wordRange.MoveEnd 1, -1
-                            With wordRange.Font
-                                .Bold = True
-                                .Size = 16
-                            End With
-
-                            ' Highlight date portion in yellow with red color
-                            Dim dateStartPosInline As Integer
-                            dateStartPosInline = InStr(tixiTextInline, dateVal)
-                            If dateStartPosInline > 0 Then
-                                Set wordRange = wordSelectionInline.Range
-                                wordRange.MoveStart 1, -(Len(tixiTextInline) + 1)
-                                wordRange.MoveStart 1, dateStartPosInline - 1
-                                wordRange.MoveEnd 1, -(Len(tixiTextInline) - dateStartPosInline - Len(dateVal) + 1)
-                                Do While wordRange.Characters(wordRange.Characters.count).Text = " "
-                                    wordRange.MoveEnd 1, -1
-                                Loop
-                                With wordRange.Font
-                                    .Color = RGB(255, 0, 0)
-                                End With
-                                wordRange.HighlightColorIndex = 7
-                            End If
-
-                            ' Remove bold from end of line
-                            Set wordRange = wordSelectionInline.Range
-                            wordRange.MoveStart 1, -(Len(tixiTextInline) + 1)
-                            wordRange.MoveStart 1, Len(tixiTextInline)
-                            wordRange.MoveEnd 1, 0
-                            wordRange.Font.Bold = False
-                        Next i
-                        On Error GoTo ErrHandler
-
-                        ' If inserting at top, add a line break to separate from existing content
-                        If INSERT_TIXI_AT_TOP Then
-                            Debug.Print "Adding line break after TIXI entries to separate from existing content"
-                            wordSelectionInline.TypeText vbCrLf
-                        End If
-
-                        Debug.Print "Text inserted into inline response using WordEditor"
-                        On Error Resume Next
-                        olItem.Save
-                        On Error GoTo ErrHandler
-                        Debug.Print "Inline response saved after text insertion"
-                        textInserted = True
-                    End If
-                End If
-            Else
-                Debug.Print "Explorer mode: No inline response - checking selection"
-                Set olSelection = olExplorer.Selection
-
-                If olSelection.count > 0 Then
-                    Set olItem = olSelection.item(1)
-
-                    If Not olItem Is Nothing And olItem.Class = olMail Then
-                        Debug.Print "Explorer mode: Email item found from selection"
-                        ' For received emails, we need to open them in an Inspector to edit
-                        If olItem.Sent = False Then
-                            Debug.Print "Explorer mode: Email is a draft (unsent)"
-                            textInserted = True
-                        Else
-                        Debug.Print "Explorer mode: Email is received (sent=true), need to open in Inspector to edit"
-                        ' Open the email in an Inspector window
-                        On Error Resume Next
-                        Set olInspector = olItem.GetInspector
-                        If olInspector Is Nothing Then
-                            olItem.Display
-                            Set olInspector = olItem.GetInspector
-                        End If
-                        On Error GoTo ErrHandler
-
-                        If Not olInspector Is Nothing Then
-                            Debug.Print "Explorer mode: Opened email in Inspector"
-                        Call PerfMark("  -> open Inspector for received mail")
-                            ' Now try to insert at cursor position using WordEditor
-                            On Error Resume Next
-                            If olInspector.IsWordMail And olInspector.EditorType = olEditorWord Then
-                                Debug.Print "Email uses Word editor, inserting text at cursor position"
-                                ' Check if cursor has text on the current line before it
-                                Dim wordSelection2 As Object
-                                Dim wordParagraph2 As Object
-                                Set wordSelection2 = olInspector.WordEditor.Application.Selection
-
-                                ' Move to top of email body if flag is set
-                                If INSERT_TIXI_AT_TOP Then
-                                    Debug.Print "INSERT_TIXI_AT_TOP is True - moving to top of email body"
-                                    ' Collapse first so we don't replace existing selected content
-                                    wordSelection2.Collapse 1    ' wdCollapseStart
-                                    ' Move cursor to the beginning of the document without extending selection
-                                    wordSelection2.HomeKey 6, 0  ' wdStory, wdMove
-                                End If
-
-                                ' Get the paragraph containing the cursor
-                                Set wordParagraph2 = wordSelection2.Paragraphs(1)
-                                Dim paragraphText2 As String
-                                paragraphText2 = wordParagraph2.Range.Text
-                                Debug.Print "Current paragraph text: [" & paragraphText2 & "]"
-                                Debug.Print "Paragraph text length: " & Len(paragraphText2)
-
-                                ' Remove the paragraph mark (last character) and check if there's actual text
-                                Dim paragraphTextWithoutMark2 As String
-                                If Len(paragraphText2) > 0 Then
-                                    paragraphTextWithoutMark2 = Left(paragraphText2, Len(paragraphText2) - 1)
-                                Else
-                                    paragraphTextWithoutMark2 = ""
-                                End If
-                                Debug.Print "Text without paragraph mark: [" & paragraphTextWithoutMark2 & "]"
-                                Debug.Print "Trimmed text length: " & Len(Trim(paragraphTextWithoutMark2))
-
-                                ' If inserting at top, don't add new line first
-                                ' If inserting at cursor, add new line if there's existing text
-                                If INSERT_TIXI_AT_TOP Then
-                                    Debug.Print "Inserting TIXI lines at top of email body - no line break before"
-                                ElseIf Len(Trim(paragraphTextWithoutMark2)) > 0 Then
-                                    Debug.Print "Paragraph has text, inserting new line first"
-                                    wordSelection2.TypeText vbCrLf
-                                Else
-                                    Debug.Print "Paragraph is empty, inserting text directly"
-                                End If
-
-                                ' Insert each entry at cursor position
-                                For i = 0 To UBound(allEntries)
-                                    ' Split the entry data (date|staff|remark)
-                                    entryParts = Split(allEntries(i), "|")
-                                    dateVal = entryParts(0)
-                                    staffVal = entryParts(1)
-                                    remarkVal = entryParts(2)
-
-                                    ' Build text for this entry
-                                    Dim tixiText2 As String
-
-                                    ' Check if both staff and remark are empty
-                                    If Trim(staffVal) = "" And Trim(remarkVal) = "" Then
-                                        ' Simplified format: TIXI R[date] (no separators)
-                                        tixiText2 = "TIXI " & dateVal
-                                        Debug.Print "Added entry " & (i + 1) & " (simplified): " & dateVal
-                                    Else
-                                        ' Full format: TIXI R[date] | [staff] | [remark]
-                                        tixiText2 = "TIXI " & dateVal & " | " & staffVal
-
-                                        ' Only add the final separator and remark if remark is not empty
-                                        If Trim(remarkVal) <> "" Then
-                                            tixiText2 = tixiText2 & " | " & remarkVal
-                                        End If
-
-                                        Debug.Print "Added entry " & (i + 1) & ": " & dateVal & " | " & staffVal & " | " & remarkVal
-                                    End If
-
-                                    ' Insert text at cursor position
-                                    wordSelection2.TypeText tixiText2 & vbCrLf
-
-                                    ' Apply formatting to the entire line (make it bold and 16pt)
-                                    Set wordRange = wordSelection2.Range
-                                    wordRange.MoveStart 1, -(Len(tixiText2) + 1)  ' Move back to start of inserted text
-                                    wordRange.MoveEnd 1, -1  ' Exclude the line break
-
-                                    ' Make the entire line bold and 16pt font size
-                                    With wordRange.Font
-                                        .Bold = True
-                                        .Size = 16
-                                    End With
-                                    Debug.Print "Applied bold and 16pt formatting to: " & tixiText2
-
-                                    ' Now highlight just the date portion in yellow
-                                    Dim dateStartPos2 As Integer
-                                    dateStartPos2 = InStr(tixiText2, dateVal)
-
-                                    If dateStartPos2 > 0 Then
-                                        ' Create a range for just the date portion (dateVal)
-                                        Set wordRange = wordSelection2.Range
-                                        wordRange.MoveStart 1, -(Len(tixiText2) + 1)  ' Move back to start of inserted text
-                                        wordRange.MoveStart 1, dateStartPos2 - 1  ' Move to start of dateVal
-                                        wordRange.MoveEnd 1, -(Len(tixiText2) - dateStartPos2 - Len(dateVal) + 1)  ' Move to end of dateVal
-
-                                        ' Trim the range to exclude any trailing spaces
-                                        Do While wordRange.Characters(wordRange.Characters.count).Text = " "
-                                            wordRange.MoveEnd 1, -1
-                                        Loop
-
-                                        ' Apply red color and yellow highlight to date
-                                        With wordRange.Font
-                                            .Color = RGB(255, 0, 0)  ' Red color
-                                        End With
-                                        wordRange.HighlightColorIndex = 7  ' Yellow highlight (wdYellow)
-                                        Debug.Print "Applied red color and yellow highlight to: " & dateVal
-                                    End If
-
-                                    ' Remove bold formatting from the end of the line
-                                    Set wordRange = wordSelection2.Range
-                                    wordRange.MoveStart 1, -(Len(tixiText2) + 1)  ' Move back to start of inserted text
-                                    wordRange.MoveStart 1, Len(tixiText2)  ' Move to the end of tixiText2
-                                    wordRange.MoveEnd 1, 0  ' Position at the end
-                                    wordRange.Font.Bold = False  ' Remove bold from the end position
-                                    Debug.Print "Removed styling from end of line"
-                                Next i
-                                On Error GoTo ErrHandler
-
-                                ' If inserting at top, add a line break to separate from existing content
-                                If INSERT_TIXI_AT_TOP Then
-                                    Debug.Print "Adding line break after TIXI entries to separate from existing content"
-                                    wordSelection2.TypeText vbCrLf
-                                End If
-
-                                Debug.Print "Text inserted at cursor position using WordEditor with formatting"
-                                ' Save the item to persist the changes from WordEditor to the Outlook item
-                                On Error Resume Next
-                                olItem.Save
-                                On Error GoTo ErrHandler
-                                Debug.Print "Email item saved after cursor position insertion"
-                                textInserted = True
-                            End If
-                            On Error GoTo ErrHandler
-                        Else
-                            Debug.Print "ERROR: Could not open email in Inspector"
-                            Exit Sub
-                        End If
-                    End If
-                End If
-                Else
-                    Debug.Print "ERROR: No email selected in Explorer"
-                    Exit Sub
-                End If
-            End If  ' End of inline response If/Else branch
-        Else
-            Debug.Print "ERROR: No Explorer window found"
-            Exit Sub
-        End If
+    
+'    ElseIf activeWindowType = "Explorer" Then
+'        Debug.Print "Explorer mode detected"
+'        Set olExplorer = Application.ActiveExplorer
+'
+'        If Not olExplorer Is Nothing Then
+'            Debug.Print "Active Explorer found (main Outlook window)"
+'
+'            ' Check for inline compose/reply first (ActiveInlineResponse)
+'            ' When user is composing a reply inline in the Explorer, Selection.Item(1)
+'            ' returns the ORIGINAL received email, not the reply draft.
+'            ' ActiveInlineResponse returns the actual reply MailItem being composed.
+'            Dim olInlineResponse As Object
+'            On Error Resume Next
+'            Set olInlineResponse = olExplorer.ActiveInlineResponse
+'            On Error GoTo ErrHandler
+'
+'            If Not olInlineResponse Is Nothing Then
+'                Debug.Print "Explorer mode: Inline response detected (composing reply inline)"
+'                Set olItem = olInlineResponse
+'
+'                ' Get the inspector for the inline response to use WordEditor
+'                On Error Resume Next
+'                Set olInspector = olItem.GetInspector
+'                On Error GoTo ErrHandler
+'
+'                If Not olInspector Is Nothing Then
+'                    If olInspector.IsWordMail And olInspector.EditorType = olEditorWord Then
+'                        Debug.Print "Inline response: Using WordEditor to insert text"
+'                        Dim wordSelectionInline As Object
+'                        Dim wordParagraphInline As Object
+'                        Set wordSelectionInline = olInspector.WordEditor.Application.Selection
+'
+'                        ' Move to top of email body if flag is set
+'                        If INSERT_TIXI_AT_TOP Then
+'                            Debug.Print "INSERT_TIXI_AT_TOP is True - moving to top of email body"
+'                            ' Collapse first so we don't replace existing selected content
+'                            wordSelectionInline.Collapse 1    ' wdCollapseStart
+'                            ' Move cursor to the beginning of the document without extending selection
+'                            wordSelectionInline.HomeKey 6, 0  ' wdStory, wdMove
+'                        End If
+'
+'                        ' Get the paragraph containing the cursor
+'                        Set wordParagraphInline = wordSelectionInline.Paragraphs(1)
+'                        Dim paragraphTextInline As String
+'                        paragraphTextInline = wordParagraphInline.Range.Text
+'                        Debug.Print "Current paragraph text: [" & paragraphTextInline & "]"
+'
+'                        Dim paragraphTextWithoutMarkInline As String
+'                        If Len(paragraphTextInline) > 0 Then
+'                            paragraphTextWithoutMarkInline = Left(paragraphTextInline, Len(paragraphTextInline) - 1)
+'                        Else
+'                            paragraphTextWithoutMarkInline = ""
+'                        End If
+'
+'                        If INSERT_TIXI_AT_TOP Then
+'                            Debug.Print "Inserting TIXI lines at top of email body - no line break before"
+'                        ElseIf Len(Trim(paragraphTextWithoutMarkInline)) > 0 Then
+'                            Debug.Print "Paragraph has text, inserting new line first"
+'                            wordSelectionInline.TypeText vbCrLf
+'                        Else
+'                            Debug.Print "Paragraph is empty, inserting text directly"
+'                        End If
+'
+'                        ' Insert each entry at cursor position
+'                        On Error Resume Next
+'                        For i = 0 To UBound(allEntries)
+'                            entryParts = Split(allEntries(i), "|")
+'                            dateVal = entryParts(0)
+'                            staffVal = entryParts(1)
+'                            remarkVal = entryParts(2)
+'
+'                            Dim tixiTextInline As String
+'                            If Trim(staffVal) = "" And Trim(remarkVal) = "" Then
+'                                tixiTextInline = "TIXI " & dateVal
+'                            Else
+'                                tixiTextInline = "TIXI " & dateVal & " | " & staffVal
+'                                If Trim(remarkVal) <> "" Then
+'                                    tixiTextInline = tixiTextInline & " | " & remarkVal
+'                                End If
+'                            End If
+'
+'                            wordSelectionInline.TypeText tixiTextInline & vbCrLf
+'
+'                            ' Apply formatting (bold, 16pt)
+'                            Set wordRange = wordSelectionInline.Range
+'                            wordRange.MoveStart 1, -(Len(tixiTextInline) + 1)
+'                            wordRange.MoveEnd 1, -1
+'                            With wordRange.Font
+'                                .Bold = True
+'                                .Size = 16
+'                            End With
+'
+'                            ' Highlight date portion in yellow with red color
+'                            Dim dateStartPosInline As Integer
+'                            dateStartPosInline = InStr(tixiTextInline, dateVal)
+'                            If dateStartPosInline > 0 Then
+'                                Set wordRange = wordSelectionInline.Range
+'                                wordRange.MoveStart 1, -(Len(tixiTextInline) + 1)
+'                                wordRange.MoveStart 1, dateStartPosInline - 1
+'                                wordRange.MoveEnd 1, -(Len(tixiTextInline) - dateStartPosInline - Len(dateVal) + 1)
+'                                Do While wordRange.Characters(wordRange.Characters.count).Text = " "
+'                                    wordRange.MoveEnd 1, -1
+'                                Loop
+'                                With wordRange.Font
+'                                    .Color = RGB(255, 0, 0)
+'                                End With
+'                                wordRange.HighlightColorIndex = 7
+'                            End If
+'
+'                            ' Remove bold from end of line
+'                            Set wordRange = wordSelectionInline.Range
+'                            wordRange.MoveStart 1, -(Len(tixiTextInline) + 1)
+'                            wordRange.MoveStart 1, Len(tixiTextInline)
+'                            wordRange.MoveEnd 1, 0
+'                            wordRange.Font.Bold = False
+'                        Next i
+'                        On Error GoTo ErrHandler
+'
+'                        ' If inserting at top, add a line break to separate from existing content
+'                        If INSERT_TIXI_AT_TOP Then
+'                            Debug.Print "Adding line break after TIXI entries to separate from existing content"
+'                            wordSelectionInline.TypeText vbCrLf
+'                        End If
+'
+'                        Debug.Print "Text inserted into inline response using WordEditor"
+'                        On Error Resume Next
+'                        olItem.Save
+'                        On Error GoTo ErrHandler
+'                        Debug.Print "Inline response saved after text insertion"
+'                        textInserted = True
+'                    End If
+'                End If
+'            Else
+'                Debug.Print "Explorer mode: No inline response - checking selection"
+'                Set olSelection = olExplorer.Selection
+'
+'                If olSelection.count > 0 Then
+'                    Set olItem = olSelection.item(1)
+'
+'                    If Not olItem Is Nothing And olItem.Class = olMail Then
+'                        Debug.Print "Explorer mode: Email item found from selection"
+'                        ' For received emails, we need to open them in an Inspector to edit
+'                        If olItem.Sent = False Then
+'                            Debug.Print "Explorer mode: Email is a draft (unsent)"
+'                            textInserted = True
+'                        Else
+'                        Debug.Print "Explorer mode: Email is received (sent=true), need to open in Inspector to edit"
+'                        ' Open the email in an Inspector window
+'                        On Error Resume Next
+'                        Set olInspector = olItem.GetInspector
+'                        If olInspector Is Nothing Then
+'                            olItem.Display
+'                            Set olInspector = olItem.GetInspector
+'                        End If
+'                        On Error GoTo ErrHandler
+'
+'                        If Not olInspector Is Nothing Then
+'                            Debug.Print "Explorer mode: Opened email in Inspector"
+'                        Call PerfMark("  -> open Inspector for received mail")
+'                            ' Now try to insert at cursor position using WordEditor
+'                            On Error Resume Next
+'                            If olInspector.IsWordMail And olInspector.EditorType = olEditorWord Then
+'                                Debug.Print "Email uses Word editor, inserting text at cursor position"
+'                                ' Check if cursor has text on the current line before it
+'                                Dim wordSelection2 As Object
+'                                Dim wordParagraph2 As Object
+'                                Set wordSelection2 = olInspector.WordEditor.Application.Selection
+'
+'                                ' Move to top of email body if flag is set
+'                                If INSERT_TIXI_AT_TOP Then
+'                                    Debug.Print "INSERT_TIXI_AT_TOP is True - moving to top of email body"
+'                                    ' Collapse first so we don't replace existing selected content
+'                                    wordSelection2.Collapse 1    ' wdCollapseStart
+'                                    ' Move cursor to the beginning of the document without extending selection
+'                                    wordSelection2.HomeKey 6, 0  ' wdStory, wdMove
+'                                End If
+'
+'                                ' Get the paragraph containing the cursor
+'                                Set wordParagraph2 = wordSelection2.Paragraphs(1)
+'                                Dim paragraphText2 As String
+'                                paragraphText2 = wordParagraph2.Range.Text
+'                                Debug.Print "Current paragraph text: [" & paragraphText2 & "]"
+'                                Debug.Print "Paragraph text length: " & Len(paragraphText2)
+'
+'                                ' Remove the paragraph mark (last character) and check if there's actual text
+'                                Dim paragraphTextWithoutMark2 As String
+'                                If Len(paragraphText2) > 0 Then
+'                                    paragraphTextWithoutMark2 = Left(paragraphText2, Len(paragraphText2) - 1)
+'                                Else
+'                                    paragraphTextWithoutMark2 = ""
+'                                End If
+'                                Debug.Print "Text without paragraph mark: [" & paragraphTextWithoutMark2 & "]"
+'                                Debug.Print "Trimmed text length: " & Len(Trim(paragraphTextWithoutMark2))
+'
+'                                ' If inserting at top, don't add new line first
+'                                ' If inserting at cursor, add new line if there's existing text
+'                                If INSERT_TIXI_AT_TOP Then
+'                                    Debug.Print "Inserting TIXI lines at top of email body - no line break before"
+'                                ElseIf Len(Trim(paragraphTextWithoutMark2)) > 0 Then
+'                                    Debug.Print "Paragraph has text, inserting new line first"
+'                                    wordSelection2.TypeText vbCrLf
+'                                Else
+'                                    Debug.Print "Paragraph is empty, inserting text directly"
+'                                End If
+'
+'                                ' Insert each entry at cursor position
+'                                For i = 0 To UBound(allEntries)
+'                                    ' Split the entry data (date|staff|remark)
+'                                    entryParts = Split(allEntries(i), "|")
+'                                    dateVal = entryParts(0)
+'                                    staffVal = entryParts(1)
+'                                    remarkVal = entryParts(2)
+'
+'                                    ' Build text for this entry
+'                                    Dim tixiText2 As String
+'
+'                                    ' Check if both staff and remark are empty
+'                                    If Trim(staffVal) = "" And Trim(remarkVal) = "" Then
+'                                        ' Simplified format: TIXI R[date] (no separators)
+'                                        tixiText2 = "TIXI " & dateVal
+'                                        Debug.Print "Added entry " & (i + 1) & " (simplified): " & dateVal
+'                                    Else
+'                                        ' Full format: TIXI R[date] | [staff] | [remark]
+'                                        tixiText2 = "TIXI " & dateVal & " | " & staffVal
+'
+'                                        ' Only add the final separator and remark if remark is not empty
+'                                        If Trim(remarkVal) <> "" Then
+'                                            tixiText2 = tixiText2 & " | " & remarkVal
+'                                        End If
+'
+'                                        Debug.Print "Added entry " & (i + 1) & ": " & dateVal & " | " & staffVal & " | " & remarkVal
+'                                    End If
+'
+'                                    ' Insert text at cursor position
+'                                    wordSelection2.TypeText tixiText2 & vbCrLf
+'
+'                                    ' Apply formatting to the entire line (make it bold and 16pt)
+'                                    Set wordRange = wordSelection2.Range
+'                                    wordRange.MoveStart 1, -(Len(tixiText2) + 1)  ' Move back to start of inserted text
+'                                    wordRange.MoveEnd 1, -1  ' Exclude the line break
+'
+'                                    ' Make the entire line bold and 16pt font size
+'                                    With wordRange.Font
+'                                        .Bold = True
+'                                        .Size = 16
+'                                    End With
+'                                    Debug.Print "Applied bold and 16pt formatting to: " & tixiText2
+'
+'                                    ' Now highlight just the date portion in yellow
+'                                    Dim dateStartPos2 As Integer
+'                                    dateStartPos2 = InStr(tixiText2, dateVal)
+'
+'                                    If dateStartPos2 > 0 Then
+'                                        ' Create a range for just the date portion (dateVal)
+'                                        Set wordRange = wordSelection2.Range
+'                                        wordRange.MoveStart 1, -(Len(tixiText2) + 1)  ' Move back to start of inserted text
+'                                        wordRange.MoveStart 1, dateStartPos2 - 1  ' Move to start of dateVal
+'                                        wordRange.MoveEnd 1, -(Len(tixiText2) - dateStartPos2 - Len(dateVal) + 1)  ' Move to end of dateVal
+'
+'                                        ' Trim the range to exclude any trailing spaces
+'                                        Do While wordRange.Characters(wordRange.Characters.count).Text = " "
+'                                            wordRange.MoveEnd 1, -1
+'                                        Loop
+'
+'                                        ' Apply red color and yellow highlight to date
+'                                        With wordRange.Font
+'                                            .Color = RGB(255, 0, 0)  ' Red color
+'                                        End With
+'                                        wordRange.HighlightColorIndex = 7  ' Yellow highlight (wdYellow)
+'                                        Debug.Print "Applied red color and yellow highlight to: " & dateVal
+'                                    End If
+'
+'                                    ' Remove bold formatting from the end of the line
+'                                    Set wordRange = wordSelection2.Range
+'                                    wordRange.MoveStart 1, -(Len(tixiText2) + 1)  ' Move back to start of inserted text
+'                                    wordRange.MoveStart 1, Len(tixiText2)  ' Move to the end of tixiText2
+'                                    wordRange.MoveEnd 1, 0  ' Position at the end
+'                                    wordRange.Font.Bold = False  ' Remove bold from the end position
+'                                    Debug.Print "Removed styling from end of line"
+'                                Next i
+'                                On Error GoTo ErrHandler
+'
+'                                ' If inserting at top, add a line break to separate from existing content
+'                                If INSERT_TIXI_AT_TOP Then
+'                                    Debug.Print "Adding line break after TIXI entries to separate from existing content"
+'                                    wordSelection2.TypeText vbCrLf
+'                                End If
+'
+'                                Debug.Print "Text inserted at cursor position using WordEditor with formatting"
+'                                ' Save the item to persist the changes from WordEditor to the Outlook item
+'                                On Error Resume Next
+'                                olItem.Save
+'                                On Error GoTo ErrHandler
+'                                Debug.Print "Email item saved after cursor position insertion"
+'                                textInserted = True
+'                            End If
+'                            On Error GoTo ErrHandler
+'                        Else
+'                            Debug.Print "ERROR: Could not open email in Inspector"
+'                            Exit Sub
+'                        End If
+'                    End If
+'                End If
+'                Else
+'                    Debug.Print "ERROR: No email selected in Explorer"
+'                    Exit Sub
+'                End If
+'            End If  ' End of inline response If/Else branch
+'        Else
+'            Debug.Print "ERROR: No Explorer window found"
+'            Exit Sub
+'        End If
     Else
         Debug.Print "ERROR: Active window is neither Inspector nor Explorer"
         Exit Sub
@@ -2979,7 +3434,7 @@ Sub AddAllEntriesToCurrentEmail(allEntries() As String)
 
     ' Handle CC reminder address
     If Not olItem Is Nothing Then
-        Debug.Print "HandleCC: olItem.Subject = " & olItem.subject
+        Debug.Print "HandleCC: olItem.Subject = " & olItem.Subject
         Debug.Print "HandleCC: olItem.Sent = " & olItem.Sent
         Debug.Print "HandleCC: olItem.Class = " & olItem.Class
         Call HandleCCReminderAddress(olItem)
@@ -3172,58 +3627,60 @@ Sub ReadFirstLineOfEmail()
     On Error GoTo 0
     Debug.Print "=== ReadFirstLineOfEmail COMPLETED ==="
 End Sub
-Sub InsertText(Ins_Text)
 
-Dim sText As String
-Dim wordSelection As Object
-Dim wordParagraph As Object
-Dim paragraphText As String
-Dim paragraphTextWithoutMark As String
+'Sub InsertText(Ins_Text)
+'
+'Dim sText As String
+'Dim wordSelection As Object
+'Dim wordParagraph As Object
+'Dim paragraphText As String
+'Dim paragraphTextWithoutMark As String
+'
+''sText = "Text to insert"
+'sText = Ins_Text
+'
+'On Error GoTo ErrHandler
+'
+'    If TypeName(ActiveWindow) = "Inspector" Then
+'        If ActiveInspector.IsWordMail And ActiveInspector.EditorType = olEditorWord Then
+'            ' Get the Word editor selection
+'            Set wordSelection = ActiveInspector.WordEditor.Application.Selection
+'
+'            ' Get the paragraph containing the cursor
+'            Set wordParagraph = wordSelection.Paragraphs(1)
+'            paragraphText = wordParagraph.Range.Text
+'            Debug.Print "Current paragraph text: [" & paragraphText & "]"
+'            Debug.Print "Paragraph text length: " & Len(paragraphText)
+'
+'            ' Remove the paragraph mark (last character) and check if there's actual text
+'            If Len(paragraphText) > 0 Then
+'                paragraphTextWithoutMark = Left(paragraphText, Len(paragraphText) - 1)
+'            Else
+'                paragraphTextWithoutMark = ""
+'            End If
+'            Debug.Print "Text without paragraph mark: [" & paragraphTextWithoutMark & "]"
+'            Debug.Print "Trimmed text length: " & Len(Trim(paragraphTextWithoutMark))
+'
+'            ' If there's non-whitespace text in the paragraph (excluding the paragraph mark), create a new line first
+'            If Len(Trim(paragraphTextWithoutMark)) > 0 Then
+'                Debug.Print "Paragraph has text, inserting new line first"
+'                wordSelection.TypeText vbCrLf
+'            Else
+'                Debug.Print "Paragraph is empty, inserting text directly"
+'            End If
+'
+'            ' Insert text at cursor position
+'            wordSelection.TypeText sText & vbCrLf
+'            Debug.Print "Text inserted at cursor position using WordEditor"
+'        End If
+'    End If
+'
+'    Exit Sub
+'
+'ErrHandler:
+'Beep
+'Debug.Print "ERROR in InsertText: " & Err.Description
+'
+'End Sub
 
-'sText = "Text to insert"
-sText = Ins_Text
-
-On Error GoTo ErrHandler
-
-    If TypeName(ActiveWindow) = "Inspector" Then
-        If ActiveInspector.IsWordMail And ActiveInspector.EditorType = olEditorWord Then
-            ' Get the Word editor selection
-            Set wordSelection = ActiveInspector.WordEditor.Application.Selection
-
-            ' Get the paragraph containing the cursor
-            Set wordParagraph = wordSelection.Paragraphs(1)
-            paragraphText = wordParagraph.Range.Text
-            Debug.Print "Current paragraph text: [" & paragraphText & "]"
-            Debug.Print "Paragraph text length: " & Len(paragraphText)
-
-            ' Remove the paragraph mark (last character) and check if there's actual text
-            If Len(paragraphText) > 0 Then
-                paragraphTextWithoutMark = Left(paragraphText, Len(paragraphText) - 1)
-            Else
-                paragraphTextWithoutMark = ""
-            End If
-            Debug.Print "Text without paragraph mark: [" & paragraphTextWithoutMark & "]"
-            Debug.Print "Trimmed text length: " & Len(Trim(paragraphTextWithoutMark))
-
-            ' If there's non-whitespace text in the paragraph (excluding the paragraph mark), create a new line first
-            If Len(Trim(paragraphTextWithoutMark)) > 0 Then
-                Debug.Print "Paragraph has text, inserting new line first"
-                wordSelection.TypeText vbCrLf
-            Else
-                Debug.Print "Paragraph is empty, inserting text directly"
-            End If
-
-            ' Insert text at cursor position
-            wordSelection.TypeText sText & vbCrLf
-            Debug.Print "Text inserted at cursor position using WordEditor"
-        End If
-    End If
-
-    Exit Sub
-
-ErrHandler:
-Beep
-Debug.Print "ERROR in InsertText: " & Err.Description
-
-End Sub
 
