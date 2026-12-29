@@ -18,7 +18,7 @@ An Outlook VBA macro tool that streamlines adding, sorting, and completing `TIXI
 - **Smart Email Body Sync**:
   - Automatically parses existing `TIXI` lines at the top of an email when opened, sorts entries chronologically, and writes them back in **Bold 16pt** font (`TIXI R<M>/<D>[/<YYYY>] | <Staff> | <Remark>`, with the date highlighted in yellow and red text) via `WordEditor` without disturbing reply threads or signatures.
   - Supports both pop-out Inspector windows (Office 2010–2024) and Reading Pane inline replies (Office 2013–2024).
-- **Automatic Bot CC**: Automatically adds `reminderbot@longshore.com.hk` to `CC` (and moves it from `To`/`BCC` to `CC` if needed).
+- **Automatic Bot CC**: Automatically adds `(email address)` to `CC` (and moves it from `To`/`BCC` to `CC` if needed).
 - **Staff Autocomplete & History Manager (`StaffHistoryDeleteForm`)**: Remembers up to 20 previously entered staff names (case-sensitive, most-recently-used order) in the Windows Registry (`HKCU\Software\VB and VBA Program Settings\TIXI_Reminder\StaffHistory\StaffHistoryList`) with two-tier autocomplete and a single-select delete dialog.
 - **One-Click Completion (`CloseTIXI`)**: Inserts **`TIXI Done`** (Bold, 16pt) at the cursor position in an open reply/draft (or prepends it to a selected draft) and saves the email.
 
@@ -80,7 +80,7 @@ An Outlook VBA macro tool that streamlines adding, sorting, and completing `TIXI
 3. **Enter Reminders**:
    - Click the **colorful calendar icon** at the right edge of `Rdate_1`–`Rdate_10` (or double-click the textbox) to pick a valid working day, or type `M/D` (e.g., `12/25`).
    - Type or select a **Staff** name (if left blank, defaults to your primary Outlook sender name), optionally select a **Prefix** (`Quote` -> `QT-` or `Recap` -> `RECAP-`), and enter a **Remark** (right-click any Remark box for `Copy`/`Paste`).
-4. **Apply**: Click **OK**. The tool saves entered staff names to Registry history, sorts all entries chronologically, writes `TIXI R<M>/<D>[/<YYYY>] | <Staff> | <Remark>` to the top of the email body, and ensures `reminderbot@longshore.com.hk` is in `CC`.
+4. **Apply**: Click **OK**. The tool saves entered staff names to Registry history, sorts all entries chronologically, writes `TIXI R<M>/<D>[/<YYYY>] | <Staff> | <Remark>` to the top of the email body, and ensures `(email address)` is in `CC`.
 5. **Complete a Reminder**: Place your cursor in the email reply/draft (or select a draft in the message list) and run `client.CloseTIXI` to insert **`TIXI Done`**.
 
 ---
