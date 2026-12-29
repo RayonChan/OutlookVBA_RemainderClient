@@ -39,7 +39,7 @@ ThisOutlookSession.cls ──► client.bas (state, locks, Win32 APIs, HK holida
   - `NormalizeTIXIDate`: Rolls yearless `M/D < Date` forward to `Year(Date) + 1`.
   - `IsValidRdate`: Rejects malformed dates, `< Date`, Sat/Sun, and `client.IsPublicHoliday`.
 - **Quoted Reply Detection**: `IsQuotedHistoryStart` / `IsQuotedHistoryText` match EN (`From:`, `Sent:`, `Subject:`, `-----Original Message-----`, `>`) and TC/SC headers (`寄件者:`, `發件人:`, `寄件日期:`, `傳送日期:`, `主旨:`, `主題:`) via `ChrW()`.
-- **CC Bot**: `HandleCCReminderAddress` enforces `reminderbot@longshore.com.hk` in `olCC` (moves from `To`/`BCC` if misplaced).
+- **CC Bot**: `HandleCCReminderAddress` enforces `(email adress)` in `olCC` (moves from `To`/`BCC` if misplaced).
 - **Form Lifecycle (`v0.0.8` invariant)**: In `CommandButton1_Click`, call `SaveAllStaffToHistory` **before** `AddAllEntriesToCurrentEmail` and execute `Unload Me` once at the end—calling form methods after `Unload Me` re-initializes blank controls.
 
 ## 4. Mandatory Coding Guardrails
